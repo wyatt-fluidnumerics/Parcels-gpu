@@ -394,12 +394,12 @@ def uxgrid_point_in_cell(grid, y: np.ndarray, x: np.ndarray, yi: np.ndarray, xi:
         points = np.column_stack((x_cart.flatten(), y_cart.flatten(), z_cart.flatten()))  # (M,3)
 
         # Get the vertex indices for each face
-        nids = grid.uxgrid.face_node_connectivity[xi].values
+        nids = grid._grid_values("face_node_connectivity", like=x)[xi]
         face_vertices = np.stack(
             (
-                grid.uxgrid.node_x[nids.ravel()].values.reshape(nids.shape),
-                grid.uxgrid.node_y[nids.ravel()].values.reshape(nids.shape),
-                grid.uxgrid.node_z[nids.ravel()].values.reshape(nids.shape),
+                grid._grid_values("node_x", like=x)[nids.ravel()].reshape(nids.shape),
+                grid._grid_values("node_y", like=x)[nids.ravel()].reshape(nids.shape),
+                grid._grid_values("node_z", like=x)[nids.ravel()].reshape(nids.shape),
             ),
             axis=-1,
         )
@@ -430,11 +430,11 @@ def uxgrid_point_in_cell(grid, y: np.ndarray, x: np.ndarray, yi: np.ndarray, xi:
         coords = weights / safe_weight_sum
 
     else:
-        nids = grid.uxgrid.face_node_connectivity[xi, :].values
+        nids = grid._grid_values("face_node_connectivity", like=x)[xi, :]
         face_vertices = np.stack(
             (
-                grid.uxgrid.node_lon[nids.ravel()].values.reshape(nids.shape),
-                grid.uxgrid.node_lat[nids.ravel()].values.reshape(nids.shape),
+                grid._grid_values("node_lon", like=x)[nids.ravel()].reshape(nids.shape),
+                grid._grid_values("node_lat", like=x)[nids.ravel()].reshape(nids.shape),
             ),
             axis=-1,
         )
@@ -504,7 +504,7 @@ def _barycentric_coordinates(nodes, points, min_area=1e-8):
     a1 = _triangle_area(P, vi2, vi0)
     a2 = _triangle_area(P, vi0, vi1)
 
-    bcoords = np.zeros((M, K))
+    bcoords = array_namespace(nodes).zeros((M, K))
     bcoords[:, 0] = a0 / a
     bcoords[:, 1] = a1 / a
     bcoords[:, 2] = a2 / a
