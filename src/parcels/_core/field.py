@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Sequence
-from datetime import datetime
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -148,7 +147,7 @@ class Field:
                 stacklevel=2,
             )
 
-    def eval(self, t: datetime, z, y, x, particles=None):
+    def eval(self, t: float | np.ndarray, z, y, x, particles=None):
         """Interpolate field values in space and time.
 
         Parameters
@@ -260,7 +259,7 @@ class VectorField:
     def igrid(self):
         return self.U.igrid
 
-    def eval(self, t: datetime, z, y, x, particles=None):
+    def eval(self, t: float | np.ndarray, z, y, x, particles=None):
         """Interpolate vectorfield values in space and time.
 
         Parameters
