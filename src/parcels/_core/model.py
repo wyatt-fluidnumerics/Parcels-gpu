@@ -16,6 +16,7 @@ from parcels._core._windowed_array import maybe_windowed
 from parcels._core.basegrid import BaseGrid
 from parcels._core.field import Field, VectorField
 from parcels._core.mesh import FlatMesh, SphericalMesh, _infer_mesh_from_coordinates
+from parcels._core.utils.array_backend import array_namespace
 from parcels._core.utils.time import TimeInterval
 from parcels._core.uxgrid import UxGrid, _transpose_uxfield_data
 from parcels._core.xgrid import (
@@ -73,6 +74,30 @@ class ModelData(ABC):
                 e.add_note(f"Error validating field {field_name!r}.")
                 raise e
         return
+
+    @property
+    def _field_data_like(self) -> Any | None:
+        """An array of the library the field data is held in, or ``None`` when that is NumPy.
+
+        Field data held in memory as arrays of another library than NumPy (a CuPy-backed dataset, for example), or
+        lazily in dask arrays whose chunks are of another library, is computed on in that library. Field data that is
+        read lazily from files is NumPy. Raises ``TypeError`` when fields are held in different libraries other than
+        NumPy.
+        """
+        like = None
+        for name in self.scalar_field_names:
+            data = self.data[name].variable._data
+            if is_dask_collection(data):
+                data = data._meta
+            if array_namespace(data) is np:
+                continue
+            if like is not None and type(data) is not type(like):
+                raise TypeError(
+                    f"The field data is held in arrays of different libraries: {type(like)} and {type(data)} "
+                    f"(field {name!r}). Hold all field data in one array library."
+                )
+            like = data
+        return like
 
     def field_data(self, name: str) -> Any:
         """Return the array backing field ``name``.

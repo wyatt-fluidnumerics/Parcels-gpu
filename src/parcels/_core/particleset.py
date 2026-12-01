@@ -13,6 +13,7 @@ from tqdm import tqdm
 from parcels._core.kernel import Kernel
 from parcels._core.particle import Particle, create_particle_data
 from parcels._core.particlesetview import ParticleSetView
+from parcels._core.utils.array_backend import array_namespace, asarray_like
 from parcels._core.utils.time import (
     TimeInterval,
     float_to_datelike,
@@ -137,6 +138,10 @@ class ParticleSet:
                 **kwargs,
             ),
         )
+        field_data_like = fieldset._field_data_like
+        if field_data_like is not None:
+            # Particle data is held in the library of the field data, so that kernels compute in one library
+            self._data = {name: asarray_like(values, field_data_like) for name, values in self._data.items()}
         self._pclass = pclass
         self._kernel = None
 
@@ -175,7 +180,8 @@ class ParticleSet:
         if name in ["_data"]:
             object.__setattr__(self, name, value)
         elif isinstance(self._data, dict) and name in self._data.keys():
-            self._data[name][:] = value
+            target = self._data[name]
+            target[:] = value if array_namespace(target) is np else asarray_like(value, target)
         else:
             object.__setattr__(self, name, value)
 
