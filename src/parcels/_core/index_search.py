@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import functools
-from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from parcels._core.statuscodes import _raise_outside_time_interval_error
-from parcels._core.utils.array_backend import array_namespace
+from parcels._core.utils.array_backend import array_namespace, asarray_like, converted_like
 from parcels._core.utils.time import timedelta_to_float
 
 if TYPE_CHECKING:
@@ -169,17 +167,21 @@ _inv_a = np.array(
 )
 
 
-@functools.cache
-def _inv_a_in(xp: ModuleType) -> Any:
-    """``_inv_a`` as an array of the module ``xp``, copied to the GPU only once."""
-    return xp.asarray(_inv_a)
+_inv_a_copies: list[tuple[type, Any, Any]] = []
+
+
+def _inv_a_like(like: Any) -> Any:
+    """``_inv_a`` as an array of the library of the array ``like``, converted once per library and device."""
+    if array_namespace(like) is np:
+        return _inv_a
+    return converted_like(_inv_a_copies, like, lambda like: asarray_like(_inv_a, like))
 
 
 def _bilinear_inverse(px, py, xq, yq):
     """Solve for (xsi, eta) s.t. bilinear blend of (px, py) corners equals (xq, yq)."""
     xp = array_namespace(px, xq)
     eta_init = -1.0 * xp.ones(len(xq), dtype=float)
-    inv_a = _inv_a_in(xp)
+    inv_a = _inv_a_like(px)
     a, b = np.dot(inv_a, px), np.dot(inv_a, py)
     aa = a[3] * b[2] - a[2] * b[3]
     bb = a[3] * b[0] - a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + xq * b[3] - yq * a[3]

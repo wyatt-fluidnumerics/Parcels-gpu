@@ -10,7 +10,7 @@ from parcels._core.index_search import (
     curvilinear_point_in_cell,
     uxgrid_point_in_cell,
 )
-from parcels._core.utils.array_backend import array_namespace, is_gpu_array
+from parcels._core.utils.array_backend import array_namespace, asarray_like, converted_like
 from parcels._core.warnings import FieldSetWarning
 from parcels._python import isinstance_noimport
 from parcels._repr_utils import spatialhash_describe
@@ -221,7 +221,7 @@ class SpatialHash:
 
         # Generate the mapping from the hash indices to unstructured grid elements
         self._hash_table = self._initialize_hash_table()
-        self._gpu_hash_table: dict[str, Any] | None = None
+        self._hash_table_copies: list[tuple[type, Any, dict[str, Any]]] = []
 
     def _total_hash_entries(self, bitwidth):
         """Total number of (face, hash cell) pairs the hash table would hold at a given
@@ -379,17 +379,18 @@ class SpatialHash:
         }
         return hash_table
 
-    def _hash_table_like(self, like) -> dict[str, Any]:
-        """The hash table arrays, as arrays of the same kind (NumPy or CuPy) as ``like``.
+    def _hash_table_like(self, like: Any) -> dict[str, Any]:
+        """The hash table arrays, as arrays of the library of the particle array ``like``.
 
-        The table is built on the host; its GPU copy is made on the first GPU query and reused.
+        The table is built in NumPy; a copy in another library is made on the first query with its arrays and reused.
         """
-        if not is_gpu_array(like):
+        if array_namespace(like) is np:
             return self._hash_table
-        if self._gpu_hash_table is None:
-            xp = array_namespace(like)
-            self._gpu_hash_table = {name: xp.asarray(values) for name, values in self._hash_table.items()}
-        return self._gpu_hash_table
+        return converted_like(
+            self._hash_table_copies,
+            like,
+            lambda like: {name: asarray_like(values, like) for name, values in self._hash_table.items()},
+        )
 
     def query(self, y, x):
         """
@@ -807,7 +808,7 @@ def quantize_coordinates(x, y, z, xmin, xmax, ymin, ymax, zmin, zmax, bitwidth=1
     dz = zmax - zmin
 
     # Normalize to [0,1]; if a range is degenerate, map to 0 to avoid NaN/inf.
-    # np.not_equal returns a NumPy bool even for Python float bounds; CuPy's where rejects a Python bool condition.
+    # np.not_equal gives an array condition even for Python float bounds; not every library's where takes a Python bool.
     with np.errstate(invalid="ignore"):
         xn = np.where(np.not_equal(dx, 0), (x - xmin) / dx, 0.0)
         yn = np.where(np.not_equal(dy, 0), (y - ymin) / dy, 0.0)

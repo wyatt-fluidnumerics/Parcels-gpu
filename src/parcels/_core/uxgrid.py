@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 from dask import is_dask_collection
@@ -9,7 +9,7 @@ from parcels._chunk_cached_array import ChunkCachedArray
 from parcels._core.basegrid import BaseGrid
 from parcels._core.index_search import GRID_SEARCH_ERROR, _search_1d_array, _search_1d_columns, uxgrid_point_in_cell
 from parcels._core.mesh import BaseMesh, TMesh
-from parcels._core.utils.array_backend import array_namespace, is_gpu_array
+from parcels._core.utils.array_backend import array_namespace, asarray_like, converted_like
 from parcels.interpolators import (
     UxVerticalCoordinateConstantFace,
     UxVerticalCoordinateLinearNode,
@@ -147,19 +147,17 @@ class UxGrid(BaseGrid):
             return self.mesh.deg2m
         return 1.0
 
-    def _grid_values(self, variable_name: str, like):
-        """Values of a grid variable as an array of the same kind (NumPy or CuPy) as ``like``.
+    def _grid_values(self, variable_name: str, like: Any) -> Any:
+        """Values of a grid variable as an array of the library of the particle array ``like``.
 
         ``variable_name`` is ``"z"`` for the vertical coordinate, or the name of a uxarray grid variable
         (``"face_node_connectivity"``, ``"node_x"``, ...).
         """
-        grid_variable = self.z if variable_name == "z" else getattr(self.uxgrid, variable_name)
-        if not is_gpu_array(like):
-            return grid_variable.values
-        gpu_grid_values = self.__dict__.setdefault("_gpu_grid_values", {})
-        if variable_name not in gpu_grid_values:
-            gpu_grid_values[variable_name] = array_namespace(like).asarray(grid_variable.values)
-        return gpu_grid_values[variable_name]
+        values = (self.z if variable_name == "z" else getattr(self.uxgrid, variable_name)).values
+        if array_namespace(like) is np:
+            return values
+        copies = self.__dict__.setdefault("_grid_value_copies", {}).setdefault(variable_name, [])
+        return converted_like(copies, like, lambda like: asarray_like(values, like))
 
     def search(self, z, y, x, ei=None, ti=None, tau=None, tol=1e-6):
         """

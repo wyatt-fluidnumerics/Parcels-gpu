@@ -13,7 +13,7 @@ from parcels._chunk_cached_array import ChunkCachedArray
 from parcels._core.basegrid import BaseGrid
 from parcels._core.index_search import _search_1d_array, _search_1d_columns, _search_indices_curvilinear_2d
 from parcels._core.mesh import BaseMesh
-from parcels._core.utils.array_backend import array_namespace, is_gpu_array
+from parcels._core.utils.array_backend import array_namespace, asarray_like, converted_like
 from parcels._sgrid.accessor import _get_dim_to_axis_mapping, get_dim_position
 from parcels.interpolators import VerticalCoordinateInterpolator, XVerticalCoordinateConstant, XVerticalCoordinateLinear
 
@@ -329,19 +329,17 @@ class XGrid(BaseGrid):
             if axis in axis_to_var
         }
 
-    def _coordinate_values(self, coordinate_name: str, like):
-        """Values of a grid coordinate as an array of the same kind (NumPy or CuPy) as ``like``."""
+    def _coordinate_values(self, coordinate_name: str, like: Any) -> Any:
+        """Values of a grid coordinate as an array of the library of the particle array ``like``."""
         values = self._ds[coordinate_name].values
-        if not is_gpu_array(like):
+        if array_namespace(like) is np:
             return values
-        gpu_coordinates = self.__dict__.setdefault("_gpu_coordinates", {})
-        if coordinate_name not in gpu_coordinates:
-            gpu_coordinates[coordinate_name] = array_namespace(like).asarray(values)
-        return gpu_coordinates[coordinate_name]
+        copies = self.__dict__.setdefault("_coordinate_copies", {}).setdefault(coordinate_name, [])
+        return converted_like(copies, like, lambda like: asarray_like(values, like))
 
-    def _node_coordinate_values(self, like) -> tuple[Any, Any]:
-        """Node longitudes and latitudes (``lon``, ``lat``) as arrays of the same kind (NumPy or CuPy) as ``like``."""
-        if not is_gpu_array(like):
+    def _node_coordinate_values(self, like: Any) -> tuple[Any, Any]:
+        """Node longitudes and latitudes (``lon``, ``lat``) as arrays of the library of the particle array ``like``."""
+        if array_namespace(like) is np:
             return self.lon, self.lat
         x_coordinate_name, y_coordinate_name = self.sgrid_metadata.node_coordinates
         return self._coordinate_values(x_coordinate_name, like), self._coordinate_values(y_coordinate_name, like)
