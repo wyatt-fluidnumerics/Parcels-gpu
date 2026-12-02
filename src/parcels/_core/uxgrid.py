@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 from dask import is_dask_collection
@@ -9,6 +9,7 @@ from parcels._chunk_cached_array import ChunkCachedArray
 from parcels._core.basegrid import BaseGrid
 from parcels._core.index_search import GRID_SEARCH_ERROR, _search_1d_array, _search_1d_columns, uxgrid_point_in_cell
 from parcels._core.mesh import BaseMesh, TMesh
+from parcels._core.utils.array_backend import array_namespace, asarray_like, converted_like
 from parcels.interpolators import (
     UxVerticalCoordinateConstantFace,
     UxVerticalCoordinateLinearNode,
@@ -146,6 +147,18 @@ class UxGrid(BaseGrid):
             return self.mesh.deg2m
         return 1.0
 
+    def _grid_values(self, variable_name: str, like: Any) -> Any:
+        """Values of a grid variable as an array of the library of the particle array ``like``.
+
+        ``variable_name`` is ``"z"`` for the vertical coordinate, or the name of a uxarray grid variable
+        (``"face_node_connectivity"``, ``"node_x"``, ...).
+        """
+        values = (self.z if variable_name == "z" else getattr(self.uxgrid, variable_name)).values
+        if array_namespace(like) is np:
+            return values
+        copies = self.__dict__.setdefault("_grid_value_copies", {}).setdefault(variable_name, [])
+        return converted_like(copies, like, lambda like: asarray_like(values, like))
+
     def search(self, z, y, x, ei=None, ti=None, tau=None, tol=1e-6):
         """
         Search for the grid cell (face) and vertical layer that contains the given points.
@@ -173,9 +186,10 @@ class UxGrid(BaseGrid):
         tol : float, optional
             Tolerance for barycentric coordinate checks. Default is 1e-6.
         """
-        x = np.asarray(x, dtype=np.float32)
-        y = np.asarray(y, dtype=np.float32)
-        z = np.asarray(z, dtype=np.float32)
+        xp = array_namespace(x)
+        x = xp.asarray(x, dtype=np.float32)
+        y = xp.asarray(y, dtype=np.float32)
+        z = xp.asarray(z, dtype=np.float32)
 
         if np.any(ei):
             indices = self.unravel_index(ei)
@@ -186,11 +200,11 @@ class UxGrid(BaseGrid):
             zero_indices = np.where(is_in_cell == 0)[0]
         else:
             # Otherwise, we need to check all points
-            fi = np.full(len(y), GRID_SEARCH_ERROR, dtype=np.int32)
+            fi = xp.full(len(y), GRID_SEARCH_ERROR, dtype=np.int32)
             y_check = y
             x_check = x
-            coords = -1.0 * np.ones((len(y), 3), dtype=np.float32)
-            zero_indices = np.arange(len(y))
+            coords = -1.0 * xp.ones((len(y), 3), dtype=np.float32)
+            zero_indices = xp.arange(len(y))
 
         if len(zero_indices) > 0:
             _, face_ids_q, coords_q = self.get_spatial_hash().query(y_check, x_check)
@@ -200,7 +214,7 @@ class UxGrid(BaseGrid):
         if self.z.ndim == 3:
             zi, zeta = self._search_time_varying_z(z, ti, tau, fi, coords)
         else:
-            zi, zeta = _search_1d_array(self.z.values, z)
+            zi, zeta = _search_1d_array(self._grid_values("z", like=z), z)
 
         return {"Z": {"index": zi, "bcoord": zeta}, "FACE": {"index": fi, "bcoord": coords}}
 
