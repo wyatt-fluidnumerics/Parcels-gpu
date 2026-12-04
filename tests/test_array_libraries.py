@@ -1,18 +1,23 @@
-"""Parcels holds particle data, and its own arrays that meet particle data, in the array library of the field data.
+"""Parcels computes in the array library of the field data.
 
-These tests hold field data in arrays of a library other than NumPy, ``DispatchingArray`` (tests/dispatching_array.py),
-which computes with NumPy underneath, so they run without a GPU.
+These tests run Parcels on field data held in arrays of a library other than NumPy, and check that the particle data
+follows the field data into that library and that the results are those of the same run on NumPy.
+``DispatchingArray`` (tests/dispatching_array.py) is such a library that computes with NumPy underneath, so its
+results must equal NumPy's exactly and these tests run without a GPU. The same runs are repeated on CuPy when CuPy and
+a GPU are available.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
+import pandas as pd
 import pytest
 import xarray as xr
 
 import parcels
 from parcels._core.mesh import FlatMesh
+from parcels._core.utils.array_backend import to_numpy
 from parcels._datasets.structured.circulation_models import datasets as datasets_circulation_models
 from parcels._datasets.structured.generated import simple_UV_dataset
 from parcels._datasets.structured.generic import datasets as datasets_structured
@@ -196,3 +201,91 @@ def test_field_data_in_two_other_libraries_raises():
     ds["V"] = ds["V"].copy(data=OtherDispatchingArray(ds["V"].values))
     with pytest.raises(TypeError, match="different libraries"):
         case.fieldset(ds)
+
+
+# ------------------------------------------------------------------------------------------------
+# Simulations
+# ------------------------------------------------------------------------------------------------
+def _run(case: Case, field_data_library: Callable | None) -> parcels.ParticleSet:
+    ds = case.dataset()
+    if field_data_library is not None:
+        ds = field_data_library(ds, case.field_names)
+    pset = parcels.ParticleSet(case.fieldset(ds), **case.seeds())
+    pset.execute(case.kernel, runtime=case.runtime, dt=case.dt, verbose_progress=False)
+    return pset
+
+
+def _final_positions(pset: parcels.ParticleSet) -> dict[str, np.ndarray]:
+    return {name: to_numpy(pset._data[name]) for name in ("particle_id", "x", "y", "z")}
+
+
+@pytest.mark.parametrize("case_name", CASES)
+def test_results_in_another_library_equal_numpy(case_name):
+    on_numpy = _final_positions(_run(CASES[case_name], None))
+    on_dispatching_arrays = _final_positions(_run(CASES[case_name], with_field_data_as_dispatching_arrays))
+    for name, values in on_numpy.items():
+        np.testing.assert_array_equal(on_dispatching_arrays[name], values, err_msg=name)
+
+
+def test_adaptive_time_stepping_in_another_library_equals_numpy():
+    """AdvectionRK45 adds the particle variable ``next_dt`` from inside the kernel."""
+    rk45_tolerance_m, rk45_min_dt_s, rk45_max_dt_s = 10.0, 1.0, 86400.0
+
+    def fieldset_with_rk45_settings(ds):
+        fieldset = CASES["rectilinear"].fieldset(ds)
+        fieldset.add_context("RK45_tol", rk45_tolerance_m)
+        fieldset.add_context("RK45_min_dt", rk45_min_dt_s)
+        fieldset.add_context("RK45_max_dt", rk45_max_dt_s)
+        return fieldset
+
+    case = replace(CASES["rectilinear"], fieldset=fieldset_with_rk45_settings, kernel=parcels.kernels.AdvectionRK45)
+    on_numpy = _final_positions(_run(case, None))
+    on_dispatching_arrays = _final_positions(_run(case, with_field_data_as_dispatching_arrays))
+    for name, values in on_numpy.items():
+        np.testing.assert_array_equal(on_dispatching_arrays[name], values, err_msg=name)
+
+
+def test_particle_file_output_from_another_library(tmp_path):
+    case = CASES["rectilinear"]
+    tables = {}
+    for name, library in (("numpy", None), ("dispatching", with_field_data_as_dispatching_arrays)):
+        ds = case.dataset() if library is None else library(case.dataset(), case.field_names)
+        pset = parcels.ParticleSet(case.fieldset(ds), **case.seeds())
+        output_file = parcels.ParticleFile(path=tmp_path / f"{name}.parquet", outputdt=np.timedelta64(120, "s"))
+        pset.execute(case.kernel, runtime=case.runtime, dt=case.dt, output_file=output_file, verbose_progress=False)
+        tables[name] = pd.read_parquet(tmp_path / f"{name}.parquet")
+    pd.testing.assert_frame_equal(tables["dispatching"], tables["numpy"])
+
+
+# ------------------------------------------------------------------------------------------------
+# CuPy
+# ------------------------------------------------------------------------------------------------
+@pytest.fixture
+def cupy_with_a_gpu():
+    cupy = pytest.importorskip("cupy")
+    try:
+        if cupy.cuda.runtime.getDeviceCount() == 0:
+            pytest.skip("CuPy is installed but there is no GPU.")
+    except cupy.cuda.runtime.CUDARuntimeError:
+        pytest.skip("CuPy is installed but there is no GPU.")
+    return cupy
+
+
+@pytest.mark.parametrize("case_name", CASES)
+def test_results_on_cupy_match_numpy(case_name, cupy_with_a_gpu):
+    cupy = cupy_with_a_gpu
+
+    def with_field_data_on_cupy(ds, field_names):
+        for name in field_names:
+            ds[name] = ds[name].copy(data=cupy.asarray(ds[name].values))
+        return ds
+
+    pset = _run(CASES[case_name], with_field_data_on_cupy)
+    for name, values in pset._data.items():
+        assert isinstance(values, cupy.ndarray), name
+    on_cupy = _final_positions(pset)
+    on_numpy = _final_positions(_run(CASES[case_name], None))
+    np.testing.assert_array_equal(on_cupy["particle_id"], on_numpy["particle_id"])
+    for name in ("x", "y", "z"):
+        # GPU libraries round differently from NumPy (fused multiply-add, the order of reductions)
+        np.testing.assert_allclose(on_cupy[name], on_numpy[name], rtol=0, atol=1e-5, err_msg=name)
