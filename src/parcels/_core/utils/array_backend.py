@@ -6,9 +6,10 @@ argument to dispatch on, so code that creates arrays next to particle data asks 
 to create them with. For arrays of another library those create arrays in that library through NumPy's ``like=``
 argument (NEP 35).
 
-Parcels never asks which library or device an array belongs to. Host-side values that meet particle arrays (grid
-coordinates, mesh connectivity, lookup tables) are converted with ``asarray_like`` and kept with ``converted_like``,
-so that each is converted once. The only conversion back to NumPy is ``to_numpy``, for writing output.
+Parcels never asks which library or device an array belongs to. Its own host-side arrays that meet particle arrays
+(grid coordinates, mesh connectivity, the spatial hash table, the time axis) are held in ``ComputeArrays``, which
+``FieldSet`` puts in the library of the field data. The only conversion back to NumPy is ``to_numpy``, for writing
+output.
 
 Dask arrays implement NumPy's dispatch as well, but Parcels uses dask only to load field data, so they are not
 treated as an array library here.
@@ -92,20 +93,39 @@ def asarray_like(values: Any, like: Any) -> Any:
     return array_namespace(like).asarray(values)
 
 
-def converted_like(copies: list[tuple[type, Any, Any]], like: Any, convert: Callable[[Any], Any]) -> Any:
-    """The entry of ``copies`` for the array type and device of ``like``, made with ``convert(like)`` on first use.
+class ComputeArrays:
+    """Parcels' own arrays that computations on particle data use, held in the array library of the field data.
 
-    For host-side values that meet particle arrays, so that each is converted once per array library and device.
-    ``copies`` is a list kept by the owner of the values. Entries are found by comparing devices, since the device
-    objects of some libraries are not hashable.
+    These are host-side arrays such as grid coordinates, mesh connectivity, the spatial hash table and the time axis.
+    Each is read in NumPy by name on first use, and kept as an array of the library set with ``hold_in_library_of``
+    (NumPy until then). ``FieldSet`` sets that library for the arrays of each of its models from the model's field
+    data, so this is the one place where Parcels copies its own arrays into another array library.
     """
-    array_type, device = type(like), getattr(like, "device", None)
-    for copy_type, copy_device, values in copies:
-        if copy_type is array_type and copy_device == device:
-            return values
-    values = convert(like)
-    copies.append((array_type, device, values))
-    return values
+
+    def __init__(self, read_numpy_values: Callable[[str], np.ndarray]) -> None:
+        self._read_numpy_values = read_numpy_values
+        self._added_numpy_values: dict[str, np.ndarray] = {}
+        self._xp: ModuleType | ArrayCreationLike = np
+        self._arrays: dict[str, Any] = {}
+
+    def add(self, name: str, numpy_values: np.ndarray) -> None:
+        """Add an array built in NumPy under ``name``, replacing an earlier array of that name."""
+        self._added_numpy_values[name] = numpy_values
+        self._arrays.pop(name, None)
+
+    def hold_in_library_of(self, like: Any) -> None:
+        """Hold the arrays in the library of the array ``like`` from now on, or in NumPy when ``like`` is ``None``."""
+        self._xp = array_namespace(like)
+        self._arrays.clear()
+
+    def __getitem__(self, name: str) -> Any:
+        if name not in self._arrays:
+            if name in self._added_numpy_values:
+                numpy_values = self._added_numpy_values[name]
+            else:
+                numpy_values = self._read_numpy_values(name)
+            self._arrays[name] = self._xp.asarray(numpy_values)
+        return self._arrays[name]
 
 
 def to_numpy(array: Any) -> np.ndarray:

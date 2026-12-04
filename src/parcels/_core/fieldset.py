@@ -73,6 +73,8 @@ class FieldSet:
                 raise ValueError(f"Expected `model` to be a ModelData object. Got {model}")
 
         self.models = models
+        for model in models:
+            model._hold_compute_arrays_in_field_data_library()
         self.constant_model: StructuredModelData | None = None
         self._fields: dict[str, Field | VectorField] | None = None
         self.reconstruct_fields()

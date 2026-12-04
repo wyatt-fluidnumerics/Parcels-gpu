@@ -242,7 +242,7 @@ class CGrid_Velocity(VectorInterpolator):  # noqa:  N801
         lenT = 2 if np.any(tau > 0) else 1
 
         xp = array_namespace(xi)
-        lon, lat = grid._node_coordinate_values(like=xi)
+        lon, lat = grid._compute_arrays["lon"], grid._compute_arrays["lat"]
         if lon.ndim == 1:
             px = xp.stack([lon[xi], lon[xi + 1], lon[xi + 1], lon[xi]])
             py = xp.stack([lat[yi], lat[yi], lat[yi + 1], lat[yi + 1]])

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Hashable, Sequence
+from functools import cached_property
 from typing import TYPE_CHECKING, Any, Self
 
 import cf_xarray  # noqa: F401
@@ -16,8 +17,8 @@ from parcels._core._windowed_array import maybe_windowed
 from parcels._core.basegrid import BaseGrid
 from parcels._core.field import Field, VectorField
 from parcels._core.mesh import FlatMesh, SphericalMesh, _infer_mesh_from_coordinates
-from parcels._core.utils.array_backend import array_namespace
-from parcels._core.utils.time import TimeInterval
+from parcels._core.utils.array_backend import ComputeArrays, array_namespace
+from parcels._core.utils.time import TimeInterval, timedelta_to_float
 from parcels._core.uxgrid import UxGrid, _transpose_uxfield_data
 from parcels._core.xgrid import (
     XGrid,
@@ -98,6 +99,31 @@ class ModelData(ABC):
                 )
             like = data
         return like
+
+    @cached_property
+    def _compute_arrays(self) -> ComputeArrays:
+        """This model's arrays that computations on particle data use, held in the array library of its field data."""
+        return ComputeArrays(self._compute_array_numpy_values)
+
+    def _compute_array_numpy_values(self, name: str) -> np.ndarray:
+        """The NumPy values of the array ``name`` of ``self._compute_arrays``.
+
+        ``name`` is ``"time_since_start_s"`` for the time axis, in seconds since the start of the time interval.
+        """
+        if name != "time_since_start_s":
+            raise KeyError(name)
+        time_interval = self.time_interval
+        if time_interval is None:
+            raise ValueError("This model has no time axis.")
+        return np.asarray(timedelta_to_float(self.data.time.data - time_interval.left))
+
+    def _hold_compute_arrays_in_field_data_library(self) -> None:
+        """Hold the arrays of this model and of its grid that computations on particle data use in the library of
+        the field data, which is the library the particle data is held in.
+        """
+        like = self._field_data_like
+        self._compute_arrays.hold_in_library_of(like)
+        self.grid._compute_arrays.hold_in_library_of(like)
 
     def field_data(self, name: str) -> Any:
         """Return the array backing field ``name``.

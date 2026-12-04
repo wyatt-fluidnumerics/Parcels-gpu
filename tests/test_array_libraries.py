@@ -19,9 +19,8 @@ import parcels
 from parcels._core.mesh import FlatMesh
 from parcels._core.utils.array_backend import (
     ArrayCreationLike,
+    ComputeArrays,
     array_namespace,
-    asarray_like,
-    converted_like,
     to_numpy,
 )
 from parcels._datasets.structured.generated import simple_UV_dataset
@@ -68,18 +67,33 @@ def test_array_namespace_refuses_arrays_of_two_other_libraries():
         array_namespace(DispatchingArray(np.zeros(2)), OtherDispatchingArray(np.zeros(2)))
 
 
-def test_converted_like_converts_once_per_library():
-    copies: list = []
-    calls = []
+def test_compute_arrays_are_read_once_and_held_in_the_library_set():
+    names_read = []
 
-    def convert(like):
-        calls.append(like)
-        return asarray_like(np.arange(3), like)
+    def read_numpy_values(name):
+        names_read.append(name)
+        return np.arange(3.0)
 
-    first = converted_like(copies, DispatchingArray(np.zeros(1)), convert)
-    second = converted_like(copies, DispatchingArray(np.ones(5)), convert)
+    compute_arrays = ComputeArrays(read_numpy_values)
+    assert type(compute_arrays["lon"]) is np.ndarray
+    compute_arrays.hold_in_library_of(DispatchingArray(np.zeros(1)))
+    first = compute_arrays["lon"]
+    second = compute_arrays["lon"]
+    assert isinstance(first, DispatchingArray)
     assert first is second
-    assert len(calls) == 1
+    assert names_read == ["lon", "lon"]
+
+
+def test_compute_arrays_keep_added_arrays_when_the_library_changes():
+    def read_numpy_values(name):
+        raise KeyError(name)
+
+    compute_arrays = ComputeArrays(read_numpy_values)
+    compute_arrays.add("spatial_hash_keys", np.arange(4))
+    compute_arrays.hold_in_library_of(DispatchingArray(np.zeros(1)))
+    keys = compute_arrays["spatial_hash_keys"]
+    assert isinstance(keys, DispatchingArray)
+    np.testing.assert_array_equal(to_numpy(keys), np.arange(4))
 
 
 def test_to_numpy_copies_arrays_of_other_libraries():
@@ -244,9 +258,8 @@ def test_field_data_in_two_other_libraries_raises():
     ds = case.dataset()
     ds["U"] = ds["U"].copy(data=DispatchingArray(ds["U"].values))
     ds["V"] = ds["V"].copy(data=OtherDispatchingArray(ds["V"].values))
-    fieldset = case.fieldset(ds)
     with pytest.raises(TypeError, match="different libraries"):
-        parcels.ParticleSet(fieldset, **case.seeds())
+        case.fieldset(ds)
 
 
 # ------------------------------------------------------------------------------------------------

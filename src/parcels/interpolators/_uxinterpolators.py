@@ -136,7 +136,7 @@ class UxLinearNodeConstantZC(ScalarInterpolator):
             grid_positions["FACE"]["index"],
         )
         bcoords = xr.Variable(("points", "nodes"), grid_positions["FACE"]["bcoord"])
-        node_ids = field.grid._grid_values("face_node_connectivity", like=fi)[fi, :]
+        node_ids = field.grid._compute_arrays["face_node_connectivity"][fi, :]
 
         tdim, zdim, ndim = field.data.dims
 
@@ -180,7 +180,7 @@ class UxLinearNodeLinearZF(ScalarInterpolator):
         )
         zeta = grid_positions["Z"]["bcoord"]
         bcoords = xr.Variable(("points", "nodes"), grid_positions["FACE"]["bcoord"])
-        node_ids = field.grid._grid_values("face_node_connectivity", like=fi)[fi, :]
+        node_ids = field.grid._compute_arrays["face_node_connectivity"][fi, :]
 
         tdim, zdim, ndim = field.data.dims
 
@@ -235,7 +235,7 @@ class UxConstantEdgeConstantZC(ScalarInterpolator):
             grid_positions["Z"]["index"],
             grid_positions["FACE"]["index"],
         )
-        edge_ids = field.grid._grid_values("face_edge_connectivity", like=fi)[fi, :]
+        edge_ids = field.grid._compute_arrays["face_edge_connectivity"][fi, :]
 
         tdim, zdim, edim = field.data.dims
 
@@ -278,7 +278,7 @@ class UxConstantEdgeLinearZF(ScalarInterpolator):
             grid_positions["FACE"]["index"],
         )
         zeta = grid_positions["Z"]["bcoord"]
-        edge_ids = field.grid._grid_values("face_edge_connectivity", like=fi)[fi, :]
+        edge_ids = field.grid._compute_arrays["face_edge_connectivity"][fi, :]
 
         tdim, zdim, edim = field.data.dims
 

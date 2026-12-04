@@ -1,6 +1,6 @@
 from collections.abc import Hashable, Sequence
 from functools import cached_property
-from typing import Any, cast
+from typing import cast
 
 import numpy as np
 import numpy.typing as npt
@@ -11,9 +11,14 @@ import parcels._sgrid as sgrid
 import parcels._typing as ptyping
 from parcels._chunk_cached_array import ChunkCachedArray
 from parcels._core.basegrid import BaseGrid
-from parcels._core.index_search import _search_1d_array, _search_1d_columns, _search_indices_curvilinear_2d
+from parcels._core.index_search import (
+    _inv_a,
+    _search_1d_array,
+    _search_1d_columns,
+    _search_indices_curvilinear_2d,
+)
 from parcels._core.mesh import BaseMesh
-from parcels._core.utils.array_backend import array_namespace, asarray_like, converted_like
+from parcels._core.utils.array_backend import ComputeArrays, array_namespace
 from parcels._sgrid.accessor import _get_dim_to_axis_mapping, get_dim_position
 from parcels.interpolators import VerticalCoordinateInterpolator, XVerticalCoordinateConstant, XVerticalCoordinateLinear
 
@@ -125,6 +130,7 @@ class XGrid(BaseGrid):
         self.mesh = mesh
         self._spatialhash = None
         self._z_interp_method = None
+        self._compute_arrays = ComputeArrays(self._compute_array_numpy_values)
         ds = model_data
 
         axes = self.axes
@@ -329,36 +335,31 @@ class XGrid(BaseGrid):
             if axis in axis_to_var
         }
 
-    def _coordinate_values(self, coordinate_name: str, like: Any) -> Any:
-        """Values of a grid coordinate as an array of the library of the particle array ``like``."""
-        values = self._ds[coordinate_name].values
-        if array_namespace(like) is np:
-            return values
-        copies = self.__dict__.setdefault("_coordinate_copies", {}).setdefault(coordinate_name, [])
-        return converted_like(copies, like, lambda like: asarray_like(values, like))
+    def _compute_array_numpy_values(self, name: str) -> np.ndarray:
+        """The NumPy values of the array ``name`` of ``self._compute_arrays``.
 
-    def _node_coordinate_values(self, like: Any) -> tuple[Any, Any]:
-        """Node longitudes and latitudes (``lon``, ``lat``) as arrays of the library of the particle array ``like``."""
-        if array_namespace(like) is np:
-            return self.lon, self.lat
-        x_coordinate_name, y_coordinate_name = self.sgrid_metadata.node_coordinates
-        return self._coordinate_values(x_coordinate_name, like), self._coordinate_values(y_coordinate_name, like)
+        ``name`` is ``"lon"``, ``"lat"`` or ``"depth"`` for the coordinates of the grid nodes, or
+        ``"bilinear_inverse_matrix"`` for the matrix that curvilinear cell searches solve bilinear inverses with.
+        """
+        if name == "bilinear_inverse_matrix":
+            return _inv_a
+        return getattr(self, name)
 
     def search(self, z, y, x, ei=None, ti=None, tau=None):
         ds = self._ds
         if self.sgrid_metadata.node_coordinates is not None:
-            x_coordinate_name, y_coordinate_name = self.sgrid_metadata.node_coordinates
+            x_coordinate_name, _ = self.sgrid_metadata.node_coordinates
             x_coordinates = ds[x_coordinate_name]
 
         xp = array_namespace(x)
         if "X" not in self.axes or x_coordinates is None or x_coordinates.ndim == 1:
             if "Y" in self.axes:
-                yi, eta = _search_1d_array(self._coordinate_values(y_coordinate_name, like=y), y)
+                yi, eta = _search_1d_array(self._compute_arrays["lat"], y)
             else:
                 yi, eta = xp.zeros(y.shape, dtype=int), xp.zeros(y.shape, dtype=float)
 
             if "X" in self.axes:
-                xi, xsi = _search_1d_array(self._coordinate_values(x_coordinate_name, like=x), x)
+                xi, xsi = _search_1d_array(self._compute_arrays["lon"], x)
             else:
                 xi, xsi = xp.zeros(x.shape, dtype=int), xp.zeros(x.shape, dtype=float)
         elif x_coordinates is not None and x_coordinates.ndim == 2:
@@ -375,7 +376,7 @@ class XGrid(BaseGrid):
         if "Z" in self.axes and ds.depth.ndim == 4:
             zi, zeta = self._search_time_varying_depth(z, ti, tau, yi, eta, xi, xsi)
         elif "Z" in self.axes:
-            zi, zeta = _search_1d_array(self._coordinate_values("depth", like=z), z)
+            zi, zeta = _search_1d_array(self._compute_arrays["depth"], z)
         else:
             zi, zeta = xp.zeros(z.shape, dtype=int), xp.zeros(z.shape, dtype=float)
 

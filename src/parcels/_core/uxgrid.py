@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 from dask import is_dask_collection
@@ -9,7 +9,7 @@ from parcels._chunk_cached_array import ChunkCachedArray
 from parcels._core.basegrid import BaseGrid
 from parcels._core.index_search import GRID_SEARCH_ERROR, _search_1d_array, _search_1d_columns, uxgrid_point_in_cell
 from parcels._core.mesh import BaseMesh, TMesh
-from parcels._core.utils.array_backend import array_namespace, asarray_like, converted_like
+from parcels._core.utils.array_backend import ComputeArrays, array_namespace
 from parcels.interpolators import (
     UxVerticalCoordinateConstantFace,
     UxVerticalCoordinateLinearNode,
@@ -73,6 +73,7 @@ class UxGrid(BaseGrid):
         self.mesh = mesh
         self._spatialhash = None
         self._z_interp_method = None
+        self._compute_arrays = ComputeArrays(self._compute_array_numpy_values)
         if z.ndim == 3:
             self._init_time_varying_z()
         if is_dask_collection(self.uxgrid.face_node_connectivity.data):
@@ -147,17 +148,13 @@ class UxGrid(BaseGrid):
             return self.mesh.deg2m
         return 1.0
 
-    def _grid_values(self, variable_name: str, like: Any) -> Any:
-        """Values of a grid variable as an array of the library of the particle array ``like``.
+    def _compute_array_numpy_values(self, name: str) -> np.ndarray:
+        """The NumPy values of the array ``name`` of ``self._compute_arrays``.
 
-        ``variable_name`` is ``"z"`` for the vertical coordinate, or the name of a uxarray grid variable
+        ``name`` is ``"z"`` for the vertical coordinate, or the name of a uxarray grid variable
         (``"face_node_connectivity"``, ``"node_x"``, ...).
         """
-        values = (self.z if variable_name == "z" else getattr(self.uxgrid, variable_name)).values
-        if array_namespace(like) is np:
-            return values
-        copies = self.__dict__.setdefault("_grid_value_copies", {}).setdefault(variable_name, [])
-        return converted_like(copies, like, lambda like: asarray_like(values, like))
+        return (self.z if name == "z" else getattr(self.uxgrid, name)).values
 
     def search(self, z, y, x, ei=None, ti=None, tau=None, tol=1e-6):
         """
@@ -214,7 +211,7 @@ class UxGrid(BaseGrid):
         if self.z.ndim == 3:
             zi, zeta = self._search_time_varying_z(z, ti, tau, fi, coords)
         else:
-            zi, zeta = _search_1d_array(self._grid_values("z", like=z), z)
+            zi, zeta = _search_1d_array(self._compute_arrays["z"], z)
 
         return {"Z": {"index": zi, "bcoord": zeta}, "FACE": {"index": fi, "bcoord": coords}}
 

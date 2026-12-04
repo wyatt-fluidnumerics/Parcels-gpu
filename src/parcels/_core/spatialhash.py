@@ -1,6 +1,6 @@
 import sys
 import warnings
-from typing import IO, Any
+from typing import IO
 
 import numpy as np
 
@@ -10,7 +10,7 @@ from parcels._core.index_search import (
     curvilinear_point_in_cell,
     uxgrid_point_in_cell,
 )
-from parcels._core.utils.array_backend import array_namespace, asarray_like, converted_like
+from parcels._core.utils.array_backend import array_namespace
 from parcels._core.warnings import FieldSetWarning
 from parcels._python import isinstance_noimport
 from parcels._repr_utils import spatialhash_describe
@@ -221,7 +221,8 @@ class SpatialHash:
 
         # Generate the mapping from the hash indices to unstructured grid elements
         self._hash_table = self._initialize_hash_table()
-        self._hash_table_copies: list[tuple[type, Any, dict[str, Any]]] = []
+        for name, values in self._hash_table.items():
+            grid._compute_arrays.add(f"spatial_hash_{name}", values)
 
     def _total_hash_entries(self, bitwidth):
         """Total number of (face, hash cell) pairs the hash table would hold at a given
@@ -379,19 +380,6 @@ class SpatialHash:
         }
         return hash_table
 
-    def _hash_table_like(self, like: Any) -> dict[str, Any]:
-        """The hash table arrays, as arrays of the library of the particle array ``like``.
-
-        The table is built in NumPy; a copy in another library is made on the first query with its arrays and reused.
-        """
-        if array_namespace(like) is np:
-            return self._hash_table
-        return converted_like(
-            self._hash_table_copies,
-            like,
-            lambda like: {name: asarray_like(values, like) for name, values in self._hash_table.items()},
-        )
-
     def query(self, y, x):
         """
         Queries the hash table and finds the closes face in the source grid for each coordinate pair.
@@ -416,11 +404,11 @@ class SpatialHash:
         xp = array_namespace(y, x)
         y = xp.asarray(y)
         x = xp.asarray(x)
-        hash_table = self._hash_table_like(x)
-        keys = hash_table["keys"]
-        starts = hash_table["starts"]
-        counts = hash_table["counts"]
-        faces = hash_table["faces"]
+        compute_arrays = self._source_grid._compute_arrays
+        keys = compute_arrays["spatial_hash_keys"]
+        starts = compute_arrays["spatial_hash_starts"]
+        counts = compute_arrays["spatial_hash_counts"]
+        faces = compute_arrays["spatial_hash_faces"]
 
         if self._source_grid.mesh.is_spherical():
             # Convert coords to Cartesian coordinates (x, y, z)

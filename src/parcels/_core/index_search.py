@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from parcels._core.statuscodes import _raise_outside_time_interval_error
-from parcels._core.utils.array_backend import array_namespace, asarray_like, converted_like
-from parcels._core.utils.time import timedelta_to_float
+from parcels._core.utils.array_backend import array_namespace
 
 if TYPE_CHECKING:
     from parcels._core.field import Field
@@ -45,7 +44,6 @@ def _search_1d_array(
     xp = array_namespace(x)
     if len(arr) < 2:
         return xp.zeros(shape=x.shape, dtype=np.int32), np.zeros_like(x)
-    arr = xp.asarray(arr)
     index = np.clip(np.searchsorted(arr, x, side="left") - 1, 0, len(arr) - 2)
     # Use broadcasting to avoid repeated array access
     arr_index = arr[index]
@@ -127,8 +125,7 @@ def _search_time_index(field: Field, time: np.ndarray):
     if not field.time_interval.is_all_time_in_interval(time):
         _raise_outside_time_interval_error(time, field=None)
 
-    time_flt = timedelta_to_float(field.data.time.data - field.time_interval.left)
-    ti, tau = _search_1d_array(time_flt, time)
+    ti, tau = _search_1d_array(field.model._compute_arrays["time_since_start_s"], time)
 
     return {"T": {"index": np.atleast_1d(ti), "bcoord": np.atleast_1d(tau)}}
 
@@ -143,15 +140,16 @@ def curvilinear_point_in_cell(grid, y: np.ndarray, x: np.ndarray, yi: np.ndarray
     must agree on that same space.
     """
     xp = array_namespace(x)
-    lon, lat = grid._node_coordinate_values(like=x)
+    lon, lat = grid._compute_arrays["lon"], grid._compute_arrays["lat"]
+    inv_a = grid._compute_arrays["bilinear_inverse_matrix"]
     clon = xp.stack([lon[yi, xi], lon[yi, xi + 1], lon[yi + 1, xi + 1], lon[yi + 1, xi]]).astype(float, copy=False)
     clat = xp.stack([lat[yi, xi], lat[yi, xi + 1], lat[yi + 1, xi + 1], lat[yi + 1, xi]]).astype(float, copy=False)
 
     if grid.mesh.is_spherical():
-        xsi, eta = _bilinear_inverse_tangent_plane(clon, clat, x, y)
+        xsi, eta = _bilinear_inverse_tangent_plane(clon, clat, x, y, inv_a)
         is_in_cell = np.where((xsi >= 0) & (xsi <= 1) & (eta >= 0) & (eta <= 1), 1, 0)
     else:
-        xsi, eta = _bilinear_inverse_latlon(clon, clat, x, y, apply_antimeridian_shift=False)
+        xsi, eta = _bilinear_inverse_latlon(clon, clat, x, y, inv_a, apply_antimeridian_shift=False)
         is_in_cell = np.where((xsi >= 0) & (xsi <= 1) & (eta >= 0) & (eta <= 1), 1, 0)
 
     return is_in_cell, np.column_stack((xsi, eta))
@@ -167,21 +165,13 @@ _inv_a = np.array(
 )
 
 
-_inv_a_copies: list[tuple[type, Any, Any]] = []
+def _bilinear_inverse(px, py, xq, yq, inv_a):
+    """Solve for (xsi, eta) s.t. bilinear blend of (px, py) corners equals (xq, yq).
 
-
-def _inv_a_like(like: Any) -> Any:
-    """``_inv_a`` as an array of the library of the array ``like``, converted once per library and device."""
-    if array_namespace(like) is np:
-        return _inv_a
-    return converted_like(_inv_a_copies, like, lambda like: asarray_like(_inv_a, like))
-
-
-def _bilinear_inverse(px, py, xq, yq):
-    """Solve for (xsi, eta) s.t. bilinear blend of (px, py) corners equals (xq, yq)."""
+    ``inv_a`` is ``_inv_a``, as an array of the library of ``px``.
+    """
     xp = array_namespace(px, xq)
     eta_init = -1.0 * xp.ones(len(xq), dtype=float)
-    inv_a = _inv_a_like(px)
     a, b = np.dot(inv_a, px), np.dot(inv_a, py)
     aa = a[3] * b[2] - a[2] * b[3]
     bb = a[3] * b[0] - a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + xq * b[3] - yq * a[3]
@@ -199,7 +189,7 @@ def _bilinear_inverse(px, py, xq, yq):
     return xsi, eta
 
 
-def _bilinear_inverse_latlon(clon, clat, x, y, apply_antimeridian_shift=True):
+def _bilinear_inverse_latlon(clon, clat, x, y, inv_a, apply_antimeridian_shift=True):
     """Bilinear inverse in raw lat/lon, with antimeridian corner shifting."""
     xp = array_namespace(x)
     px = clon.copy()
@@ -216,16 +206,16 @@ def _bilinear_inverse_latlon(clon, clat, x, y, apply_antimeridian_shift=True):
             px[mask] -= 360.0
     py = clat
     yq = xp.asarray(y, dtype=float)
-    return _bilinear_inverse(px, py, xq, yq)
+    return _bilinear_inverse(px, py, xq, yq, inv_a)
 
 
-def _bilinear_inverse_tangent_plane(clon, clat, x, y):
+def _bilinear_inverse_tangent_plane(clon, clat, x, y, inv_a):
     """Bilinear inverse after tangent-plane projection through the cell centroid.
 
     Avoids lat/lon singularities at poles and on the antimeridian.
     """
     px, py, xq, yq = _spherical_project_cell_and_query(clon, clat, x, y)
-    return _bilinear_inverse(px, py, xq, yq)
+    return _bilinear_inverse(px, py, xq, yq, inv_a)
 
 
 def _spherical_project_cell_and_query(clon, clat, x, y):
@@ -396,12 +386,12 @@ def uxgrid_point_in_cell(grid, y: np.ndarray, x: np.ndarray, yi: np.ndarray, xi:
         points = np.column_stack((x_cart.flatten(), y_cart.flatten(), z_cart.flatten()))  # (M,3)
 
         # Get the vertex indices for each face
-        nids = grid._grid_values("face_node_connectivity", like=x)[xi]
+        nids = grid._compute_arrays["face_node_connectivity"][xi]
         face_vertices = np.stack(
             (
-                grid._grid_values("node_x", like=x)[nids.ravel()].reshape(nids.shape),
-                grid._grid_values("node_y", like=x)[nids.ravel()].reshape(nids.shape),
-                grid._grid_values("node_z", like=x)[nids.ravel()].reshape(nids.shape),
+                grid._compute_arrays["node_x"][nids.ravel()].reshape(nids.shape),
+                grid._compute_arrays["node_y"][nids.ravel()].reshape(nids.shape),
+                grid._compute_arrays["node_z"][nids.ravel()].reshape(nids.shape),
             ),
             axis=-1,
         )
@@ -432,11 +422,11 @@ def uxgrid_point_in_cell(grid, y: np.ndarray, x: np.ndarray, yi: np.ndarray, xi:
         coords = weights / safe_weight_sum
 
     else:
-        nids = grid._grid_values("face_node_connectivity", like=x)[xi, :]
+        nids = grid._compute_arrays["face_node_connectivity"][xi, :]
         face_vertices = np.stack(
             (
-                grid._grid_values("node_lon", like=x)[nids.ravel()].reshape(nids.shape),
-                grid._grid_values("node_lat", like=x)[nids.ravel()].reshape(nids.shape),
+                grid._compute_arrays["node_lon"][nids.ravel()].reshape(nids.shape),
+                grid._compute_arrays["node_lat"][nids.ravel()].reshape(nids.shape),
             ),
             axis=-1,
         )
