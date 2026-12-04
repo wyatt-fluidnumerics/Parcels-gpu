@@ -220,6 +220,8 @@ class SpatialHash:
 
         # Generate the mapping from the hash indices to unstructured grid elements
         self._hash_table = self._initialize_hash_table()
+        for name, values in self._hash_table.items():
+            grid._compute_arrays.add(f"spatial_hash_{name}", values)
 
     def _total_hash_entries(self, bitwidth):
         """Total number of (face, hash cell) pairs the hash table would hold at a given

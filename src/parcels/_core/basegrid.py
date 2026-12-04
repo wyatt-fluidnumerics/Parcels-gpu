@@ -10,6 +10,7 @@ import numpy as np
 
 from parcels._core.mesh import FlatMesh, SphericalMesh
 from parcels._core.spatialhash import SpatialHash
+from parcels._core.utils.array_backend import ComputeArrays
 
 if TYPE_CHECKING:
     import numpy as np
@@ -26,6 +27,7 @@ class BaseGrid(ABC):
     """Base class for parcels.XGrid and parcels.UxGrid defining common methods and properties"""
 
     _spatialhash: SpatialHash | None
+    _compute_arrays: ComputeArrays
     mesh: FlatMesh | SphericalMesh
 
     @property

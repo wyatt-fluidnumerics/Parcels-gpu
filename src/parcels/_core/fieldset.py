@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Iterable
-from typing import IO, TYPE_CHECKING
+from typing import IO, TYPE_CHECKING, Any
 
 import cf_xarray  # noqa: F401
 import numpy as np
@@ -73,6 +73,8 @@ class FieldSet:
                 raise ValueError(f"Expected `model` to be a ModelData object. Got {model}")
 
         self.models = models
+        for model in models:
+            model._hold_compute_arrays_in_field_data_library()
         self.constant_model: StructuredModelData | None = None
         self._fields: dict[str, Field | VectorField] | None = None
         self.reconstruct_fields()
@@ -256,6 +258,21 @@ class FieldSet:
         if name in self.context:
             raise ValueError(f"FieldSet already has a context with name '{name}'")
         self.context[name] = value
+
+    @property
+    def _field_data_like(self) -> Any | None:
+        """An array of the library the field data of every model is held in, or ``None`` when that is NumPy.
+
+        Raises ``TypeError`` when models hold their field data in different libraries other than NumPy.
+        """
+        likes = [like for model in self.models if (like := model._field_data_like) is not None]
+        for like in likes[1:]:
+            if type(like) is not type(likes[0]):
+                raise TypeError(
+                    f"The field data of this FieldSet is held in arrays of different libraries: {type(likes[0])} and "
+                    f"{type(like)}. Hold all field data in one array library."
+                )
+        return likes[0] if likes else None
 
     @property
     def gridset(self) -> list[BaseGrid]:

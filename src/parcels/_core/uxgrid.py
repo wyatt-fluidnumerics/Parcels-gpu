@@ -9,6 +9,7 @@ from parcels._chunk_cached_array import ChunkCachedArray
 from parcels._core.basegrid import BaseGrid
 from parcels._core.index_search import GRID_SEARCH_ERROR, _search_1d_array, _search_1d_columns, uxgrid_point_in_cell
 from parcels._core.mesh import BaseMesh, TMesh
+from parcels._core.utils.array_backend import ComputeArrays
 from parcels.interpolators import (
     UxVerticalCoordinateConstantFace,
     UxVerticalCoordinateLinearNode,
@@ -72,6 +73,7 @@ class UxGrid(BaseGrid):
         self.mesh = mesh
         self._spatialhash = None
         self._z_interp_method = None
+        self._compute_arrays = ComputeArrays(self._compute_array_numpy_values)
         if z.ndim == 3:
             self._init_time_varying_z()
         if is_dask_collection(self.uxgrid.face_node_connectivity.data):
@@ -150,6 +152,14 @@ class UxGrid(BaseGrid):
         if self.mesh.is_spherical():
             return self.mesh.deg2m
         return 1.0
+
+    def _compute_array_numpy_values(self, name: str) -> np.ndarray:
+        """The NumPy values of the array ``name`` of ``self._compute_arrays``.
+
+        ``name`` is ``"z"`` for the vertical coordinate, or the name of a uxarray grid variable
+        (``"face_node_connectivity"``, ``"node_x"``, ...).
+        """
+        return (self.z if name == "z" else getattr(self.uxgrid, name)).values
 
     def search(self, z, y, x, ei=None, ti=None, tau=None, tol=1e-6):
         """

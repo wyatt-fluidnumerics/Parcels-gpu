@@ -11,8 +11,14 @@ import parcels._sgrid as sgrid
 import parcels._typing as ptyping
 from parcels._chunk_cached_array import ChunkCachedArray
 from parcels._core.basegrid import BaseGrid
-from parcels._core.index_search import _search_1d_array, _search_1d_columns, _search_indices_curvilinear_2d
+from parcels._core.index_search import (
+    _inv_a,
+    _search_1d_array,
+    _search_1d_columns,
+    _search_indices_curvilinear_2d,
+)
 from parcels._core.mesh import BaseMesh
+from parcels._core.utils.array_backend import ComputeArrays
 from parcels._sgrid.accessor import _get_dim_to_axis_mapping, get_dim_position
 from parcels.interpolators import VerticalCoordinateInterpolator, XVerticalCoordinateConstant, XVerticalCoordinateLinear
 
@@ -124,6 +130,7 @@ class XGrid(BaseGrid):
         self.mesh = mesh
         self._spatialhash = None
         self._z_interp_method = None
+        self._compute_arrays = ComputeArrays(self._compute_array_numpy_values)
         ds = model_data
 
         axes = self.axes
@@ -334,6 +341,16 @@ class XGrid(BaseGrid):
             for axis, pos in position.items()
             if axis in axis_to_var
         }
+
+    def _compute_array_numpy_values(self, name: str) -> np.ndarray:
+        """The NumPy values of the array ``name`` of ``self._compute_arrays``.
+
+        ``name`` is ``"lon"``, ``"lat"`` or ``"depth"`` for the coordinates of the grid nodes, or
+        ``"bilinear_inverse_matrix"`` for the matrix that curvilinear cell searches solve bilinear inverses with.
+        """
+        if name == "bilinear_inverse_matrix":
+            return _inv_a
+        return getattr(self, name)
 
     def search(self, z, y, x, ei=None, ti=None, tau=None):
         ds = self._ds
