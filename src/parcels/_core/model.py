@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Hashable, Sequence
+from functools import cached_property
+from types import ModuleType
 from typing import TYPE_CHECKING, Any, Self
 
+import array_api_compat.numpy
 import cf_xarray  # noqa: F401
 import numpy as np
 import xarray as xr
@@ -16,7 +19,8 @@ from parcels._core._windowed_array import maybe_windowed
 from parcels._core.basegrid import BaseGrid
 from parcels._core.field import Field, VectorField
 from parcels._core.mesh import FlatMesh, SphericalMesh, _infer_mesh_from_coordinates
-from parcels._core.utils.time import TimeInterval
+from parcels._core.utils.array_backend import array_namespace, is_array
+from parcels._core.utils.time import TimeInterval, timedelta_to_float
 from parcels._core.uxgrid import UxGrid, _transpose_uxfield_data
 from parcels._core.xgrid import (
     XGrid,
@@ -50,6 +54,9 @@ class ModelData(ABC):
     grid: BaseGrid
     field_to_interpolator: dict[str, ScalarInterpolator | VectorInterpolator]
     vector_field_components: ptyping.VectorFields
+    # The namespace of the array library that this model's arrays meeting particle data are held in, set from the
+    # field data by _set_xp_from_field_data.
+    _xp: ModuleType
 
     @property
     def mesh(self) -> FlatMesh | SphericalMesh:
@@ -74,6 +81,34 @@ class ModelData(ABC):
                 e.add_note(f"Error validating field {field_name!r}.")
                 raise e
         return
+
+    def _set_xp_from_field_data(self) -> None:
+        """Set ``_xp`` of this model and of its grid to the namespace of the array library the field data is held in.
+
+        Field data held in arrays of a library other than NumPy (a CuPy-backed dataset, for example), or lazily in dask
+        arrays whose chunks are of such a library, is computed on in that library. Field data read lazily from files is
+        computed on in NumPy. All fields of a model have to be held in one library.
+        """
+        namespace: ModuleType | None = None
+        first_field_name = ""
+        for name in self.scalar_field_names:
+            data = self.data[name].variable._data
+            if is_dask_collection(data):
+                data = data._meta
+            field_namespace = array_namespace(data) if is_array(data) else array_api_compat.numpy
+            if namespace is None:
+                namespace, first_field_name = field_namespace, name
+            elif field_namespace is not namespace:
+                raise TypeError(
+                    f"The fields of a model have to be held in one array library, but field {first_field_name!r} is "
+                    f"held in {namespace.__name__} and field {name!r} in {field_namespace.__name__}."
+                )
+        self._xp = self.grid._xp = array_api_compat.numpy if namespace is None else namespace
+
+    @cached_property
+    def _xp_time_since_start_s(self):
+        """The time axis, in seconds since the start of the time interval, in the array library of the field data."""
+        return self._xp.asarray(timedelta_to_float(self.data.time.data - self.time_interval.left))
 
     def field_data(self, name: str) -> Any:
         """Return the array backing field ``name``.
@@ -202,6 +237,7 @@ class StructuredModelData(ModelData):
         self.field_to_interpolator = {}
         self._fields: list[Field | VectorField] | None = None
         self.assert_valid_model_data()
+        self._set_xp_from_field_data()
 
     def assert_valid_field_data(self, field_data: xr.DataArray) -> None:
         assert_all_field_dims_have_axis(field_data, self.grid.sgrid_metadata)
@@ -409,6 +445,7 @@ class UnstructuredModelData(ModelData):
         self.vector_field_components = vector_field_components
         self.field_to_interpolator = {}
         self._fields: list[Field | VectorField] | None = None
+        self._set_xp_from_field_data()
 
     def construct_fields(self) -> list[Field | VectorField]:
         single_fields: dict[str, Field] = {}
