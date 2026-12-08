@@ -8,23 +8,12 @@ import numpy as np
 import xarray as xr
 from dask import is_dask_collection
 
-from parcels._core._windowed_array import WindowedArray
 from parcels._core.utils.array_backend import array_namespace
 from parcels.interpolators._base import ScalarInterpolator, VectorInterpolator, VerticalCoordinateInterpolator
 
 if TYPE_CHECKING:
     from parcels._core.field import Field, VectorField
     from parcels._core.uxgrid import _UXGRID_AXES, UxGrid
-
-
-def _select_points(field: Field, indexers: dict[str, xr.Variable]) -> xr.Variable | xr.DataArray:
-    """Pointwise selection from the field data with vectorized indexers.
-
-    Indexing the variable keeps xarray from also indexing every coordinate of the field with the point arrays.
-    A WindowedArray is not a variable-level array, it intercepts ``isel`` itself.
-    """
-    indexable = field.data if isinstance(field.data, WindowedArray) else field.data.variable
-    return indexable.isel(indexers)
 
 
 class UxConstantFaceConstantZC(ScalarInterpolator):
@@ -56,7 +45,7 @@ class UxConstantFaceConstantZC(ScalarInterpolator):
             zdim: xr.Variable("points", zi),
             fdim: xr.Variable("points", fi),
         }
-        face_data = _select_points(field, selection_dict)
+        face_data = field.data.variable.isel(selection_dict)
 
         # Linear interpolation in time between the snapshots ti and ti + 1
         value = (face_data * xr.Variable(("tlevels", "points"), t_weights)).sum("tlevels").data
@@ -101,7 +90,7 @@ class UxConstantFaceLinearZF(ScalarInterpolator):
                 zdim: xr.Variable("points", z_index),
                 fdim: xr.Variable("points", fi),
             }
-            face_data = _select_points(field, selection_dict)
+            face_data = field.data.variable.isel(selection_dict)
             value = (face_data * time_weights).sum("tlevels").data
             return value.compute() if is_dask_collection(value) else value
 
@@ -151,7 +140,7 @@ class UxLinearNodeConstantZC(ScalarInterpolator):
             ndim: xr.Variable(("points", "nodes"), node_ids),
         }
 
-        node_data = _select_points(field, selection_dict)
+        node_data = field.data.variable.isel(selection_dict)
         # Barycentric interpolation in the lateral direction and linear interpolation in time
         weights = bcoords * xr.Variable(("tlevels", "points"), t_weights)
         value = (node_data * weights).sum(("nodes", "tlevels")).data
@@ -202,7 +191,7 @@ class UxLinearNodeLinearZF(ScalarInterpolator):
                 ndim: xr.Variable(("points", "nodes"), node_ids),
             }
             # Reduce over the "nodes" and "tlevels" dimensions by name so the result is independent of ``isel`` dim order.
-            node_data = _select_points(field, selection_dict)
+            node_data = field.data.variable.isel(selection_dict)
             return (node_data * weights).sum(("nodes", "tlevels")).data
 
         # The zi refers to the vertical layer index. The field in this routine are assumed to be defined at the vertical interface levels.
@@ -249,7 +238,7 @@ class UxConstantEdgeConstantZC(ScalarInterpolator):
             zdim: xr.Variable("points", zi),
             edim: xr.Variable(("points", "edges"), edge_ids),
         }
-        edge_data = _select_points(field, selection_dict)
+        edge_data = field.data.variable.isel(selection_dict)
         face_data = edge_data.mean("edges")  # Face value is the mean of its surrounding edges
 
         # Linear interpolation in time between the snapshots ti and ti + 1
@@ -298,7 +287,7 @@ class UxConstantEdgeLinearZF(ScalarInterpolator):
                 zdim: xr.Variable("points", z_index),
                 edim: xr.Variable(("points", "edges"), edge_ids),
             }
-            edge_data = _select_points(field, selection_dict)
+            edge_data = field.data.variable.isel(selection_dict)
             return (edge_data.mean("edges") * time_weights).sum("tlevels").data
 
         # zi is the vertical layer index, bounded by the interface levels zi and zi + 1

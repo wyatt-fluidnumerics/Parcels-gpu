@@ -11,12 +11,12 @@ from dask import is_dask_collection
 import parcels._core.utils.interpolation as i_u
 import parcels._sgrid as sgrid
 import parcels._typing as ptyping
-from parcels._core._windowed_array import WindowedArray
 from parcels._core.utils.array_backend import array_namespace, asarray_like
 from parcels._sgrid.accessor import get_dim_position
 from parcels.interpolators._base import ScalarInterpolator, VectorInterpolator, VerticalCoordinateInterpolator
 
 if TYPE_CHECKING:
+    from parcels._core._windowed_array import WindowedArray
     from parcels._core.field import Field, VectorField
     from parcels._core.xgrid import XGrid
 
@@ -74,8 +74,7 @@ def _gather_corners(
             in_slot_i = np.expand_dims(stacked, other_slots)
             selection_dict[dims[axis]] = xr.Variable("points", np.broadcast_to(in_slot_i, shape).reshape(-1))
 
-    indexable = data if isinstance(data, WindowedArray) else data.variable
-    return indexable.isel(selection_dict).data.reshape(shape)
+    return data.variable.isel(selection_dict).data.reshape(shape)
 
 
 def _get_corner_data_Agrid(
